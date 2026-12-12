@@ -9,10 +9,13 @@
 		guest: 'Guest'
 	};
 	let { data }: PageProps = $props();
+	let name = $state('');
 	let email = $state('');
 	let inviteRole = $state<SiteRole>('guest');
 	let message = $state('');
 	let invitationUrl = $state('');
+	let invitationFor = $state('');
+	let invitationExpiresAt = $state<number | null>(null);
 	let busy = $state(false);
 	let selected = $state<Record<string, string>>({});
 	async function update(body: unknown) {
@@ -38,7 +41,9 @@
 			busy = false;
 		}
 	}
-	async function invite() {
+	async function addPerson() {
+		const trimmedName = name.trim();
+		const trimmedEmail = email.trim();
 		const grants =
 			inviteRole === 'administrator' || inviteRole === 'collaborator'
 				? []
@@ -47,15 +52,49 @@
 						.map(([listId, role]) => ({ listId, role }));
 		const result = await update({
 			action: 'invite',
-			email: email.trim(),
+			name: trimmedName,
+			email: trimmedEmail || null,
 			role: inviteRole,
 			grants
 		});
 		if (result) {
-			invitationUrl = result.url;
+			if (result.url) {
+				invitationUrl = result.url;
+				invitationFor = trimmedEmail || trimmedName;
+				invitationExpiresAt = result.expiresAt ?? null;
+			} else {
+				invitationUrl = '';
+				invitationFor = '';
+				invitationExpiresAt = null;
+				message = `${trimmedName} added. You can assign gifts to them now or add a Google email later.`;
+			}
+			name = '';
 			email = '';
 			inviteRole = 'guest';
 			selected = {};
+		}
+	}
+	async function saveDetails(personId: string, formElement: HTMLFormElement) {
+		const formData = new FormData(formElement);
+		const nextName = String(formData.get('name') ?? '').trim();
+		const nextEmail = String(formData.get('email') ?? '').trim();
+		const result = await update({
+			action: 'updateMember',
+			userId: personId,
+			name: nextName,
+			email: nextEmail || null
+		});
+		if (result) message = 'Details saved.';
+	}
+	async function recreate(person: { id: string; name: string; email: string | null }) {
+		const result = await update({
+			action: 'recreateInvitation',
+			userId: person.id
+		});
+		if (result?.url) {
+			invitationUrl = result.url;
+			invitationFor = person.email ?? person.name;
+			invitationExpiresAt = result.expiresAt ?? null;
 		}
 	}
 	async function copy() {
@@ -72,8 +111,9 @@
 <main>
 	<h1>People and invitations</h1>
 	<p>
-		Manage site-wide roles and per-list permissions at any time. Invitation links last seven days
-		and work once, with the intended Google email.
+		Manage site-wide roles and per-list permissions at any time. Add people with a temporary name so
+		you can assign gifts straight away; adding a Google email creates a seven-day invitation link
+		that overrides their temporary name when they first sign in.
 	</p>
 	{#if data.superAdministrator}<section>
 			<h2>Super administrator</h2>
@@ -84,11 +124,25 @@
 	<form
 		onsubmit={(event) => {
 			event.preventDefault();
-			invite();
+			addPerson();
 		}}
 	>
-		<h2>Create invitation</h2>
-		<label>Google email <input type="email" required bind:value={email} /></label>
+		<h2>Add a person</h2>
+		<label
+			>Name <input
+				type="text"
+				required
+				placeholder="Temporary name until they sign in"
+				bind:value={name}
+			/></label
+		>
+		<label
+			>Google email (optional) <input
+				type="email"
+				placeholder="Leave blank if they will not sign in"
+				bind:value={email}
+			/></label
+		>
 		<label
 			>Site-wide permission<select bind:value={inviteRole}
 				><option value="guest">Guest (list permissions only)</option><option value="buyer"
@@ -118,22 +172,73 @@
 						></label
 					>{/each}
 			</fieldset>{/if}
-		<button disabled={busy}>Create invitation</button>
+		<button disabled={busy}
+			>{email.trim() ? 'Add person and create invitation' : 'Add person'}</button
+		>
 	</form>
 	{#if invitationUrl}<section>
 			<h2>Copy this invitation</h2>
-			<p>Send it using your chosen messaging app. This link is shown only when created.</p>
+			<p>
+				Send it to {invitationFor} using your chosen messaging app. This link is shown only when created{#if invitationExpiresAt}
+					{' '}and expires {new Date(invitationExpiresAt).toLocaleDateString('en-GB')}{/if}.
+			</p>
 			<input aria-label="Invitation link" readonly value={invitationUrl} /><button onclick={copy}
 				>Copy link</button
 			>
 		</section>{/if}
 	{#if message}<p role="status">{message}</p>{/if}
 	<h2>People</h2>
-	{#each data.people as person}<section>
+	{#each data.people as person (person.id)}<section>
 			<h3>{person.name}</h3>
 			<p>
-				{person.email} · {person.member ? siteRoleLabels[person.role] : 'Signed in (no access yet)'}
+				{#if person.pending}
+					{#if person.email}{person.email}{' · '}{/if}{siteRoleLabels[person.role]} · Not signed in yet
+				{:else}
+					{person.email} · {person.member
+						? siteRoleLabels[person.role]
+						: 'Signed in (no access yet)'}
+				{/if}
 			</p>
+			{#if person.pending}
+				<form
+					class="inline-details"
+					onsubmit={(event) => {
+						event.preventDefault();
+						saveDetails(person.id, event.currentTarget);
+					}}
+				>
+					<label>Temp name <input type="text" name="name" required value={person.name} /></label>
+					<label
+						>Google email <input
+							type="email"
+							name="email"
+							placeholder="Optional"
+							value={person.email ?? ''}
+						/></label
+					>
+					<button disabled={busy}>Save details</button>
+				</form>
+				<p class="status">
+					{#if person.activeInvitation}
+						Active invitation · expires {new Date(
+							person.activeInvitation.expiresAt
+						).toLocaleDateString('en-GB')}
+					{:else}
+						No active invitation
+					{/if}
+				</p>
+				<div class="actions">
+					{#if person.email}<button disabled={busy} onclick={() => recreate(person)}
+							>{person.activeInvitation ? 'Recreate invitation' : 'Create invitation'}</button
+						>{/if}
+					{#if person.activeInvitation}<button
+							disabled={busy}
+							onclick={() =>
+								update({ action: 'revokeInvitation', id: person.activeInvitation!.id })}
+							>Revoke invitation</button
+						>{/if}
+				</div>
+			{/if}
 			<label
 				>Site-wide permission<select
 					disabled={busy || person.id === data.currentUserId}
@@ -176,25 +281,12 @@
 							></label
 						>{/each}
 				</fieldset>{/if}
-			{#if person.member}<button
+			{#if person.member || person.pending}<button
 					disabled={busy || person.id === data.currentUserId}
 					onclick={() => update({ action: 'revokeMember', userId: person.id })}
-					>Revoke access and sessions</button
+					>{person.pending ? 'Remove person' : 'Revoke access and sessions'}</button
 				>{/if}
 		</section>{:else}<p>No one else has signed in or been invited yet.</p>{/each}
-	<h2>Pending invitations</h2>
-	{#each data.invitations as invitation}<section>
-			<p>
-				{invitation.email} · {siteRoleLabels[invitation.role]} · expires {new Date(
-					invitation.expiresAt
-				).toLocaleDateString('en-GB')}
-			</p>
-			<button
-				disabled={busy}
-				onclick={() => update({ action: 'revokeInvitation', id: invitation.id })}
-				>Revoke invitation</button
-			>
-		</section>{:else}<p>No pending invitations.</p>{/each}
 </main>
 
 <style>
@@ -229,6 +321,20 @@
 	}
 	fieldset {
 		margin: 1rem 0;
+	}
+	.actions {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 0.5rem;
+		margin: 0.6rem 0;
+	}
+	.inline-details {
+		margin: 0.6rem 0;
+		margin-bottom: 0.6rem;
+	}
+	.status {
+		color: #555;
+		font-size: 0.9rem;
 	}
 	p {
 		overflow-wrap: anywhere;

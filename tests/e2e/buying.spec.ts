@@ -180,3 +180,106 @@ test('keeps buying state separate when following another list membership', async
 		await context.close();
 	}
 });
+
+test('assigns gifts to name-only and pending people, recreates invitations, and overrides temp name on first login', async ({
+	browser
+}) => {
+	const db = new Database(join(directory, 'test.sqlite'));
+	const now = Date.now();
+	try {
+		db.exec(`
+			INSERT INTO user(id,name,email,email_verified,created_at,updated_at)
+			VALUES('aunt','Aunt Margaret','aunt@example.test',1,${now},${now});
+			INSERT INTO account(id,user_id,account_id,provider_id,created_at,updated_at)
+			VALUES('aunt','aunt','google-aunt','google',${now},${now});
+			INSERT INTO session(id,user_id,token,expires_at,created_at,updated_at)
+			VALUES('session-aunt','aunt','token-aunt',${now + 3600000},${now},${now});
+			INSERT INTO products(id,title,contributor_id)
+			VALUES('slippers','Warm slippers','admin'),('scarf','Wool scarf','admin');
+			INSERT INTO entries(id,product_id,list_id,estimate_pence)
+			VALUES('slippers-entry','slippers','visible',1800),('scarf-entry','scarf','visible',2200);
+		`);
+	} finally {
+		db.close();
+	}
+
+	const admin = await browser.newContext({ extraHTTPHeaders: { 'x-forwarded-proto': 'http' } });
+	const aunt = await browser.newContext({ extraHTTPHeaders: { 'x-forwarded-proto': 'http' } });
+	try {
+		await signIn(admin, 'admin');
+		await signIn(aunt, 'aunt');
+		const manage = await admin.newPage();
+		const auntPage = await aunt.newPage();
+
+		await manage.goto(origin + '/settings/people');
+		const addForm = manage
+			.locator('form')
+			.filter({ has: manage.getByRole('heading', { name: 'Add a person', exact: true }) });
+		await addForm.getByLabel('Name', { exact: true }).fill('Granddad');
+		await addForm.getByLabel('Child · Birthday').selectOption('viewer');
+		await addForm.getByRole('button', { name: 'Add person', exact: true }).click();
+		await expect(manage.getByRole('heading', { name: 'Granddad', exact: true })).toBeVisible();
+
+		await addForm.getByLabel('Name', { exact: true }).fill('Temp Aunt');
+		await addForm.getByLabel('Google email (optional)', { exact: true }).fill('aunt@example.test');
+		await addForm.getByLabel('Child · Birthday').selectOption('buyer');
+		await addForm
+			.getByRole('button', { name: 'Add person and create invitation', exact: true })
+			.click();
+		await expect(manage.getByRole('heading', { name: 'Temp Aunt', exact: true })).toBeVisible();
+		const firstUrl = await manage.getByLabel('Invitation link').inputValue();
+
+		await manage.goto(origin + '/lists/visible');
+		const slippers = manage
+			.getByRole('article')
+			.filter({ has: manage.getByRole('heading', { name: 'Warm slippers', exact: true }) });
+		await expect(slippers.getByLabel('Assign to')).toBeEnabled();
+		await slippers
+			.getByLabel('Assign to')
+			.selectOption({ label: 'Granddad (viewer, not signed in)' });
+		await slippers.getByRole('button', { name: 'Assign gift', exact: true }).click();
+		await expect(slippers.getByText('Assigned · Granddad', { exact: true })).toBeVisible();
+		await slippers.getByRole('button', { name: 'Mark purchased', exact: true }).click();
+		await expect(slippers.getByText('Purchased · Granddad', { exact: true })).toBeVisible();
+
+		const scarf = manage
+			.getByRole('article')
+			.filter({ has: manage.getByRole('heading', { name: 'Wool scarf', exact: true }) });
+		await expect(scarf.getByLabel('Assign to')).toBeEnabled();
+		await scarf.getByLabel('Assign to').selectOption({ label: 'Temp Aunt (buyer, not signed in)' });
+		await scarf.getByRole('button', { name: 'Assign gift', exact: true }).click();
+		await expect(scarf.getByText('Assigned · Temp Aunt', { exact: true })).toBeVisible();
+
+		await manage.goto(origin + '/settings/people');
+		const tempAuntCard = manage
+			.locator('section')
+			.filter({ has: manage.getByRole('heading', { name: 'Temp Aunt', exact: true }) });
+		await tempAuntCard.getByRole('button', { name: 'Revoke invitation', exact: true }).click();
+		await expect(tempAuntCard.getByText('No active invitation', { exact: true })).toBeVisible();
+
+		await auntPage.goto(firstUrl);
+		await auntPage.getByRole('button', { name: 'Accept invitation', exact: true }).click();
+		await expect(auntPage.getByRole('alert')).toContainText('unavailable');
+
+		await tempAuntCard.getByRole('button', { name: 'Create invitation', exact: true }).click();
+		const recreatedUrl = await manage.getByLabel('Invitation link').inputValue();
+		expect(recreatedUrl).not.toBe(firstUrl);
+
+		await auntPage.goto(recreatedUrl);
+		await auntPage.getByRole('button', { name: 'Accept invitation', exact: true }).click();
+		await expect(auntPage).toHaveURL(origin + '/lists');
+
+		await auntPage.goto(origin + '/my-gifts');
+		await expect(auntPage.getByRole('heading', { name: 'Wool scarf', exact: true })).toBeVisible();
+
+		await manage.goto(origin + '/lists/visible');
+		await expect(scarf.getByText('Assigned · Aunt Margaret', { exact: true })).toBeVisible();
+
+		await manage.goto(origin + '/settings/people');
+		await expect(manage.getByRole('heading', { name: 'Aunt Margaret', exact: true })).toBeVisible();
+		await expect(manage.getByRole('heading', { name: 'Temp Aunt', exact: true })).toHaveCount(0);
+	} finally {
+		await admin.close();
+		await aunt.close();
+	}
+});

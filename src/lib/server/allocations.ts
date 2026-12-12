@@ -187,7 +187,7 @@ function transition(
 					(member) => member.id === input.buyerId
 				)
 			)
-				throw new AccessError(400, 'Choose an existing signed-in member with access to this list.');
+				throw new AccessError(400, 'Choose a family member with access to this list.');
 			return {
 				state: 'allocated',
 				buyerId: input.buyerId!,

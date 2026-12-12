@@ -532,8 +532,11 @@ test('exercises main installed-PWA happy paths across lists, capture, product ed
 
 		// Settings: people invitation, identification settings, diagnostics
 		await page.goto(origin + '/settings/people');
-		await page.getByLabel('Google email').fill('relative@example.test');
-		await page.getByRole('button', { name: 'Create invitation', exact: true }).click();
+		await page.getByLabel('Name', { exact: true }).fill('Relative');
+		await page.getByLabel('Google email (optional)').fill('relative@example.test');
+		await page
+			.getByRole('button', { name: 'Add person and create invitation', exact: true })
+			.click();
 		await expect(page.getByLabel('Invitation link')).toHaveValue(/\/invite\//);
 
 		await page.goto(origin + '/settings/identification');

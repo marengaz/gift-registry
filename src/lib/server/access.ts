@@ -73,7 +73,9 @@ export function resolveActor(
 			const superAdministrator =
 				settings?.id === identity.userId && settings.subject === identity.googleSubject;
 			const membership = connection.sqlite
-				.prepare('SELECT role FROM household_members WHERE user_id=? AND google_subject=?')
+				.prepare(
+					'SELECT role FROM household_members WHERE user_id=? AND google_subject=? AND accepted_at IS NOT NULL'
+				)
 				.get(identity.userId, identity.googleSubject) as { role: SiteRole } | undefined;
 			const siteRole: SiteRole = superAdministrator
 				? 'administrator'
@@ -324,38 +326,72 @@ export function eligibleListMembers(connection: DatabaseConnection, actor: Actor
 			.get(listId)
 	)
 		return [];
-	const byId = new Map<string, { id: string; name: string; email: string; role: ListRole }>();
+	const byId = new Map<
+		string,
+		{ id: string; name: string; email: string | null; role: ListRole; accepted: boolean }
+	>();
 	const superAdmin = connection.sqlite
 		.prepare(
 			`SELECT u.id,u.name,u.email FROM application_settings s JOIN user u ON u.id=s.administrator_id JOIN account a ON a.user_id=u.id AND a.provider_id='google' AND a.account_id=s.administrator_google_subject WHERE s.id=1 AND u.email_verified=1`
 		)
 		.get() as { id: string; name: string; email: string } | undefined;
-	if (superAdmin) byId.set(superAdmin.id, { ...superAdmin, role: 'contributor' });
+	if (superAdmin) byId.set(superAdmin.id, { ...superAdmin, role: 'contributor', accepted: true });
 	else
 		byId.set(administrator.userId, {
 			id: administrator.userId,
 			name: administrator.name,
 			email: administrator.email,
-			role: 'contributor'
+			role: 'contributor',
+			accepted: true
 		});
 	const siteWide = connection.sqlite
 		.prepare(
-			`SELECT u.id,u.name,u.email,m.role AS siteRole FROM household_members m JOIN user u ON u.id=m.user_id JOIN account a ON a.user_id=u.id AND a.provider_id='google' AND a.account_id=m.google_subject WHERE m.role IN ('administrator','collaborator','buyer') AND u.email_verified=1`
+			`SELECT m.id,COALESCE(u.name,m.name) AS name,COALESCE(u.email,m.email) AS email,m.role AS siteRole,
+ CASE WHEN m.accepted_at IS NOT NULL THEN 1 ELSE 0 END AS accepted
+ FROM household_members m
+ LEFT JOIN user u ON u.id=m.user_id
+ LEFT JOIN account a ON a.user_id=u.id AND a.provider_id='google' AND a.account_id=m.google_subject
+ WHERE m.role IN ('administrator','collaborator','buyer')
+ AND (m.accepted_at IS NULL OR (u.id IS NOT NULL AND u.email_verified=1 AND a.id IS NOT NULL))
+ ORDER BY COALESCE(u.name,m.name)`
 		)
-		.all() as { id: string; name: string; email: string; siteRole: SiteRole }[];
+		.all() as {
+		id: string;
+		name: string;
+		email: string | null;
+		siteRole: SiteRole;
+		accepted: number;
+	}[];
 	for (const person of siteWide)
 		if (!byId.has(person.id))
 			byId.set(person.id, {
 				id: person.id,
 				name: person.name,
 				email: person.email,
-				role: person.siteRole === 'buyer' ? 'buyer' : 'contributor'
+				role: person.siteRole === 'buyer' ? 'buyer' : 'contributor',
+				accepted: Boolean(person.accepted)
 			});
-	const members = connection.sqlite
-		.prepare(
-			`SELECT u.id,u.name,u.email,g.role FROM grants g JOIN household_members m ON m.user_id=g.user_id JOIN user u ON u.id=g.user_id JOIN account a ON a.user_id=u.id AND a.provider_id='google' AND a.account_id=m.google_subject WHERE g.list_id=? AND u.email_verified=1`
-		)
-		.all(listId) as { id: string; name: string; email: string; role: ListRole }[];
+	const members = (
+		connection.sqlite
+			.prepare(
+				`SELECT m.id,COALESCE(u.name,m.name) AS name,COALESCE(u.email,m.email) AS email,g.role,
+ CASE WHEN m.accepted_at IS NOT NULL THEN 1 ELSE 0 END AS accepted
+ FROM grants g
+ JOIN household_members m ON m.id=g.user_id
+ LEFT JOIN user u ON u.id=m.user_id
+ LEFT JOIN account a ON a.user_id=u.id AND a.provider_id='google' AND a.account_id=m.google_subject
+ WHERE g.list_id=?
+ AND (m.accepted_at IS NULL OR (u.id IS NOT NULL AND u.email_verified=1 AND a.id IS NOT NULL))
+ ORDER BY COALESCE(u.name,m.name)`
+			)
+			.all(listId) as {
+			id: string;
+			name: string;
+			email: string | null;
+			role: ListRole;
+			accepted: number;
+		}[]
+	).map((member) => ({ ...member, accepted: Boolean(member.accepted) }));
 	for (const member of members) {
 		const existing = byId.get(member.id);
 		if (!existing) byId.set(member.id, member);
@@ -363,4 +399,44 @@ export function eligibleListMembers(connection: DatabaseConnection, actor: Actor
 			byId.set(member.id, { ...existing, role: 'contributor' });
 	}
 	return [...byId.values()];
+}
+
+export function assigneeFilterOptions(
+	connection: DatabaseConnection,
+	actor: Actor | null | undefined,
+	options: { listId?: string; buyerIds?: string[] } = {}
+): { id: string; name: string }[] {
+	const administrator = requireAdministrator(connection, actor);
+	const byId = new Map<string, { id: string; name: string }>();
+	if (options.listId) {
+		for (const person of eligibleListMembers(connection, administrator, options.listId))
+			byId.set(person.id, { id: person.id, name: person.name });
+	} else {
+		const superAdmin = connection.sqlite
+			.prepare(
+				'SELECT u.id,u.name FROM application_settings s JOIN user u ON u.id=s.administrator_id WHERE s.id=1'
+			)
+			.get() as { id: string; name: string } | undefined;
+		if (superAdmin) byId.set(superAdmin.id, superAdmin);
+		else byId.set(administrator.userId, { id: administrator.userId, name: administrator.name });
+		const members = connection.sqlite
+			.prepare(
+				'SELECT m.id,COALESCE(u.name,m.name) AS name FROM household_members m LEFT JOIN user u ON u.id=m.user_id'
+			)
+			.all() as { id: string; name: string }[];
+		for (const person of members) if (!byId.has(person.id)) byId.set(person.id, person);
+	}
+	for (const buyerId of options.buyerIds ?? []) {
+		if (byId.has(buyerId)) continue;
+		const person =
+			(connection.sqlite
+				.prepare(
+					'SELECT m.id,COALESCE(u.name,m.name) AS name FROM household_members m LEFT JOIN user u ON u.id=m.user_id WHERE m.id=?'
+				)
+				.get(buyerId) as { id: string; name: string } | undefined) ??
+			(connection.sqlite.prepare('SELECT id,name FROM user WHERE id=?').get(buyerId) as
+				{ id: string; name: string } | undefined);
+		byId.set(buyerId, { id: buyerId, name: person?.name ?? 'Existing buyer' });
+	}
+	return [...byId.values()].sort((a, b) => a.name.localeCompare(b.name, 'en-GB'));
 }

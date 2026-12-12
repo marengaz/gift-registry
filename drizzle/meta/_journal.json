@@ -64,6 +64,13 @@
       "when": 1795000000000,
       "tag": "0008_coupon-code",
       "breakpoints": true
+    },
+    {
+      "idx": 9,
+      "version": "6",
+      "when": 1797105600000,
+      "tag": "0009_persistent-members",
+      "breakpoints": true
     }
   ]
 }

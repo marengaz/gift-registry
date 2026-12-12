@@ -5,7 +5,7 @@
 	import CatalogueActions from './CatalogueActions.svelte';
 	import type { CatalogueActionStatus } from '#lib/shared/catalogue-actions.ts';
 	import { ideaRows, filterIdeas, type CollectionKind } from '#lib/idea-collection.ts';
-	import type { GiftList, Product } from '#lib/catalogue-types.ts';
+	import type { AssigneeOption, GiftList, Product } from '#lib/catalogue-types.ts';
 	let {
 		products,
 		lists,
@@ -13,6 +13,7 @@
 		listId,
 		administrator = false,
 		collaborator = false,
+		assignees = [],
 		children,
 		catalogueStatus
 	}: {
@@ -22,6 +23,7 @@
 		listId?: string;
 		administrator?: boolean;
 		collaborator?: boolean;
+		assignees?: AssigneeOption[];
 		children?: Snippet;
 		catalogueStatus?: CatalogueActionStatus;
 	} = $props();
@@ -71,7 +73,9 @@
 			query.get(key)
 		)
 	);
-	const filtered = $derived(moreActive || !!query.get('q') || !!query.get('status'));
+	const filtered = $derived(
+		moreActive || !!query.get('q') || !!query.get('status') || !!query.get('assignee')
+	);
 </script>
 
 <div class="collection-toolbar">
@@ -106,6 +110,13 @@
 						>{kind === 'mine' ? 'Still to buy' : 'Reserved or assigned'}</option
 					>
 					<option value="purchased">Purchased</option>
+				</select></label
+			>{/if}
+		{#if administrator && (kind === 'catalogue' || kind === 'list')}<label
+				>Assignee <select aria-label="Assignee" name="assignee" value={query.get('assignee') ?? ''}>
+					<option value="">All assignees</option>
+					<option value="unassigned">No assignee</option>
+					{#each assignees as person}<option value={person.id}>{person.name}</option>{/each}
 				</select></label
 			>{/if}
 		<label

@@ -23,6 +23,7 @@
 		kind="catalogue"
 		administrator={data.administrator}
 		collaborator={data.collaborator}
+		assignees={data.assignees}
 		catalogueStatus={data.catalogueStatus}
 	>
 		<section class="empty-state">

@@ -27,7 +27,7 @@ test.beforeAll(async () => {
 	directory = mkdtempSync(join(tmpdir(), 'gift-list-lifecycle-'));
 	const model = fixture();
 	model.connection.sqlite
-		.exec(`INSERT INTO household_members(user_id,google_subject,accepted_at) VALUES ('guest','google-guest',1),('other','google-other',1);
+		.exec(`INSERT INTO household_members(id,user_id,google_subject,email,name,accepted_at,created_at) VALUES ('guest','guest','google-guest','guest@example.test','guest',1,1),('other','other','google-other','other@example.test','other',1,1);
 		INSERT INTO grants(user_id,list_id,role) VALUES ('guest','visible','buyer');
 		INSERT INTO products(id,title,contributor_id) VALUES ('birthday-gift','Birthday gift','admin');
 		INSERT INTO entries(id,product_id,list_id,state,buyer_id,allocation_source,allocated_by_id) VALUES ('birthday-entry','birthday-gift','visible','allocated','guest','self','guest');`);
