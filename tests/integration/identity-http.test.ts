@@ -63,6 +63,58 @@ describe('identity HTTP boundaries', () => {
 		);
 		const identity = await ownIdentity(connection, event('guest'));
 		expect(await identity.json()).toMatchObject({ id: 'guest', member: false, lists: [] });
+
+		expect(
+			(
+				await peoplePost(
+					connection,
+					event('admin', {
+						action: 'invite',
+						email: 'guest@example.test',
+						grants: []
+					})
+				)
+			).status
+		).toBe(409);
+
+		const nameOnly = await peoplePost(
+			connection,
+			event('admin', {
+				action: 'invite',
+				name: 'Granddad',
+				email: null,
+				grants: [{ listId: 'visible', role: 'viewer' }]
+			})
+		);
+		expect(nameOnly.status).toBe(200);
+		const created = await nameOnly.json();
+		expect(created.url).toBeNull();
+		expect(created.memberId).toEqual(expect.any(String));
+
+		expect(
+			(
+				await peoplePost(
+					connection,
+					event('admin', {
+						action: 'updateMember',
+						userId: created.memberId,
+						name: 'Grandpa Joe',
+						email: 'other@example.test'
+					})
+				)
+			).status
+		).toBe(200);
+		const recreated = await peoplePost(
+			connection,
+			event('admin', {
+				action: 'recreateInvitation',
+				userId: created.memberId
+			})
+		);
+		expect(recreated.status).toBe(200);
+		expect((await recreated.json()).url).toMatch(
+			/^http:\/\/localhost:4173\/invite\/[A-Za-z0-9_-]+$/
+		);
 	});
 	it('returns safely to sign-in for cancelled and invalid-state OAuth without grants', async () => {
 		context = fixture();

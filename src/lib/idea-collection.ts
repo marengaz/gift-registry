@@ -41,6 +41,7 @@ export function filterIdeas(
 	const search = query.get('q')?.trim().toLocaleLowerCase('en-GB') ?? '';
 	const listId = query.get('unlisted') === '1' ? 'unlisted' : query.get('list');
 	const status = query.get('status');
+	const assignee = query.get('assignee');
 	const allocation = query.get('allocation');
 	const label = query.get('label');
 	const author = query.get('contributor');
@@ -52,6 +53,8 @@ export function filterIdeas(
 	const entryMatches = (entry: GiftEntry) =>
 		(!listId || entry.listId === listId) &&
 		(!status || entry.state === status) &&
+		(!assignee ||
+			(assignee === 'unassigned' ? entry.buyerId === null : entry.buyerId === assignee)) &&
 		(!allocation || entry.allocationSource === allocation) &&
 		(maximum === null || (entry.estimatePence !== null && entry.estimatePence <= maximum)) &&
 		(detail !== 'price' || entry.estimatePence === null);
@@ -78,6 +81,7 @@ export function filterIdeas(
 			return productMatchesSearch &&
 				(!listId || (listId === 'unlisted' && !product.hasHiddenEntries)) &&
 				!status &&
+				(!assignee || (assignee === 'unassigned' && !product.hasHiddenEntries)) &&
 				!allocation &&
 				(maximum === null || (ideaPrice(row) !== null && ideaPrice(row)! <= maximum)) &&
 				(detail !== 'price' || ideaPrice(row) === null)

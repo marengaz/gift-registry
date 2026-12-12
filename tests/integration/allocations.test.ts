@@ -5,7 +5,12 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fixture } from './identity-fixture';
 import { createDatabase } from '../../src/lib/server/db/client';
-import { acceptInvitation, createInvitation, setGrant } from '../../src/lib/server/invitations';
+import {
+	acceptInvitation,
+	createInvitation,
+	createPerson,
+	setGrant
+} from '../../src/lib/server/invitations';
 import { allocationGet, allocationPost, myGiftsGet } from '../../src/lib/server/allocations';
 import { productGet, listsGet, productPatch } from '../../src/lib/server/catalogue';
 import type { CatalogueEvent } from '../../src/lib/server/catalogue';
@@ -282,5 +287,93 @@ describe('transactional buying HTTP contract', () => {
 		expect(
 			context.connection.sqlite.prepare('SELECT state FROM entries WHERE list_id=?').get('visible')
 		).toEqual({ state: 'available' });
+	});
+	it('assigns and marks purchased gifts for pending and no-email people, then links them on first login', async () => {
+		const { connection, admin, actor } = context;
+		connection.sqlite
+			.prepare(
+				'INSERT INTO user (id,name,email,email_verified,created_at,updated_at) VALUES (?,?,?,1,?,?)'
+			)
+			.run('pending', 'Patty Realname', 'pending@example.test', Date.now(), Date.now());
+		connection.sqlite
+			.prepare(
+				"INSERT INTO account (id,user_id,account_id,provider_id,created_at,updated_at) VALUES ('pending','pending','google-pending','google',?,?)"
+			)
+			.run(Date.now(), Date.now());
+		connection.sqlite
+			.prepare(
+				"INSERT INTO session (id,user_id,token,expires_at,created_at,updated_at) VALUES ('session-pending','pending','token-pending',?,?,?)"
+			)
+			.run(Date.now() + 3600000, Date.now(), Date.now());
+
+		const noEmail = createPerson(connection, admin, {
+			name: 'Granddad',
+			grants: [{ listId: 'visible', role: 'viewer' }]
+		});
+		const pendingInvite = createPerson(connection, admin, {
+			name: 'Temp Patty',
+			email: 'pending@example.test',
+			grants: [{ listId: 'visible', role: 'buyer' }]
+		});
+
+		expect((await act('admin', 'assign', 0, { buyerId: noEmail.memberId })).status).toBe(200);
+		expect((await act('admin', 'purchase', 1, { actualPence: 1900 })).status).toBe(200);
+
+		const secondUrl = new URL('http://localhost:4173/api/entries/other-entry/allocation');
+		const assignOther = await allocationPost(
+			connection,
+			{
+				url: secondUrl,
+				locals: { actor: admin },
+				request: new Request(secondUrl, {
+					method: 'POST',
+					headers: { origin: secondUrl.origin, 'content-type': 'application/json' },
+					body: JSON.stringify(command('assign', 0, { buyerId: pendingInvite.memberId }))
+				})
+			},
+			'other-entry'
+		);
+		expect(assignOther.status).toBe(400);
+
+		setGrant(connection, admin, pendingInvite.memberId, { listId: 'secret', role: 'buyer' });
+		const assignedPending = await allocationPost(
+			connection,
+			{
+				url: secondUrl,
+				locals: { actor: admin },
+				request: new Request(secondUrl, {
+					method: 'POST',
+					headers: { origin: secondUrl.origin, 'content-type': 'application/json' },
+					body: JSON.stringify(command('assign', 0, { buyerId: pendingInvite.memberId }))
+				})
+			},
+			'other-entry'
+		);
+		expect(assignedPending.status).toBe(200);
+
+		const pendingActorBefore = actor('pending');
+		expect(pendingActorBefore.member).toBe(false);
+		expect(
+			(await myGiftsGet(connection, { ...event(null), locals: { actor: pendingActorBefore } }))
+				.status
+		).toBe(403);
+
+		acceptInvitation(connection, pendingActorBefore, pendingInvite.token!);
+		const pendingActorAfter = actor('pending');
+		expect(pendingActorAfter.member).toBe(true);
+		expect(pendingActorAfter.name).toBe('Patty Realname');
+
+		const mine = await (
+			await myGiftsGet(connection, { ...event(null), locals: { actor: pendingActorAfter } })
+		).json();
+		expect(mine.products[0].entries.map((e: { id: string }) => e.id)).toEqual(['other-entry']);
+		expect(
+			connection.sqlite.prepare('SELECT buyer_id FROM entries WHERE id=?').get('other-entry')
+		).toEqual({ buyer_id: 'pending' });
+		expect(
+			connection.sqlite
+				.prepare('SELECT to_buyer_id FROM allocation_history WHERE entry_id=?')
+				.get('other-entry')
+		).toEqual({ to_buyer_id: 'pending' });
 	});
 });

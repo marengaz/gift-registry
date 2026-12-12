@@ -335,9 +335,25 @@ describe('deleted list boundaries with retained memberships', () => {
 		expect((await allocationGet(model.connection, event('guest'), entryId)).status).toBe(200);
 		expect(rows('allocation_history')).toEqual(history);
 	});
-	it('rejects deleted targets atomically for new invitations, new grants and pending acceptance', () => {
+	it('rejects deleted targets atomically for new invitations and new grants, and excludes deleted lists on acceptance', () => {
+		const now = Date.now();
+		model.connection.sqlite
+			.prepare(
+				'INSERT INTO user (id,name,email,email_verified,created_at,updated_at) VALUES (?,?,?,1,?,?)'
+			)
+			.run('pending', 'pending', 'pending@example.test', now, now);
+		model.connection.sqlite
+			.prepare(
+				"INSERT INTO account (id,user_id,account_id,provider_id,created_at,updated_at) VALUES ('pending','pending','google-pending','google',?,?)"
+			)
+			.run(now, now);
+		model.connection.sqlite
+			.prepare(
+				"INSERT INTO session (id,user_id,token,expires_at,created_at,updated_at) VALUES ('session-pending','pending','token-pending',?,?,?)"
+			)
+			.run(now + 3600000, now, now);
 		const pending = createInvitation(model.connection, model.admin, {
-			email: 'other@example.test',
+			email: 'pending@example.test',
 			grants: [
 				{ listId: 'secret', role: 'viewer' },
 				{ listId: 'visible', role: 'buyer' }
@@ -354,15 +370,13 @@ describe('deleted list boundaries with retained memberships', () => {
 		expect(() =>
 			setGrant(model.connection, model.admin, 'guest', { listId: 'visible', role: 'buyer' })
 		).toThrow('active list');
-		expect(() => acceptInvitation(model.connection, model.actor('other'), pending.token)).toThrow(
-			'active list'
-		);
 		expect(rows('grants')).toEqual(before);
+		acceptInvitation(model.connection, model.actor('pending'), pending.token);
+		expect(listRole(model.connection, model.actor('pending'), 'visible')).toBeNull();
+		expect(listRole(model.connection, model.actor('pending'), 'secret')).toBe('viewer');
 		expect(
-			model.connection.sqlite
-				.prepare('SELECT accepted_at FROM invitations WHERE id=?')
-				.get(pending.id)
-		).toEqual({ accepted_at: null });
+			peopleSettings(model.connection, model.admin).grants.filter((g) => g.userId === 'pending')
+		).toEqual([{ userId: 'pending', listId: 'secret', role: 'viewer' }]);
 	});
 	it('rejects stale capture and catalogue destinations but acknowledges old capture receipts minimally', async () => {
 		const operationId = randomUUID();

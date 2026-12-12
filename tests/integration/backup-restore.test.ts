@@ -501,7 +501,8 @@ describe('consistent household recovery', () => {
 			expect(
 				db.prepare('SELECT count(*) AS n FROM invitations WHERE accepted_at IS NULL').get()
 			).toEqual({ n: 0 });
-			expect(db.prepare('SELECT count(*) AS n FROM grants').get()).toEqual({ n: 1 });
+			expect(db.prepare('SELECT count(*) AS n FROM grants').get()).toEqual({ n: 2 });
+			expect(db.prepare('SELECT count(*) AS n FROM household_members').get()).toEqual({ n: 2 });
 		} finally {
 			db.close();
 		}

@@ -172,4 +172,52 @@ describe('idea collections', () => {
 		expect(filterIdeas(rows, new URLSearchParams('max=10'), lists)).toEqual([]);
 		expect(filterIdeas(rows, new URLSearchParams('detail=price'), lists)).toHaveLength(1);
 	});
+	it('filters by assignee or unassigned across catalogue and list entries', () => {
+		const unassigned = product('Unassigned', [
+			{ listId: 'birthday', state: 'available', estimatePence: 1000 }
+		]);
+		const unlisted = product('Unlisted');
+		const assignedAlice = product('Alice gift', [
+			{ listId: 'birthday', state: 'allocated', estimatePence: 1500 }
+		]);
+		assignedAlice.entries[0].buyerId = 'alice';
+		const split = product('Split gift', [
+			{ listId: 'birthday', state: 'allocated', estimatePence: 2000 },
+			{ listId: 'christmas', state: 'purchased', estimatePence: 2500 }
+		]);
+		split.entries[0].buyerId = 'bob';
+		split.entries[1].buyerId = 'alice';
+
+		const catalogueRows = ideaRows([unassigned, unlisted, assignedAlice, split], 'catalogue');
+		expect(
+			filterIdeas(catalogueRows, new URLSearchParams('assignee=unassigned'), lists).map(
+				(row) => row.product.id
+			)
+		).toEqual(['Unassigned', 'Unlisted']);
+		expect(
+			filterIdeas(catalogueRows, new URLSearchParams('assignee=alice'), lists).map(
+				(row) => row.product.id
+			)
+		).toEqual(['Alice gift', 'Split gift']);
+		expect(
+			filterIdeas(catalogueRows, new URLSearchParams('assignee=alice&list=birthday'), lists).map(
+				(row) => row.product.id
+			)
+		).toEqual(['Alice gift']);
+		expect(
+			filterIdeas(catalogueRows, new URLSearchParams('assignee=bob&status=allocated'), lists).map(
+				(row) => row.product.id
+			)
+		).toEqual(['Split gift']);
+
+		const listRows = ideaRows([unassigned, assignedAlice, split], 'list', 'birthday');
+		expect(
+			filterIdeas(listRows, new URLSearchParams('assignee=unassigned'), lists).map(
+				(row) => row.product.id
+			)
+		).toEqual(['Unassigned']);
+		expect(
+			filterIdeas(listRows, new URLSearchParams('assignee=bob'), lists).map((row) => row.product.id)
+		).toEqual(['Split gift']);
+	});
 });

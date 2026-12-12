@@ -11,7 +11,7 @@ describe('capture duplicate hints', () => {
 		models.push(model);
 		const db = model.connection.sqlite;
 		db.exec(
-			"INSERT INTO household_members(user_id,google_subject,accepted_at) VALUES('guest','google-guest',1); INSERT INTO grants(list_id,user_id,role) VALUES('visible','guest','contributor');"
+			"INSERT INTO household_members(id,user_id,google_subject,email,name,accepted_at,created_at) VALUES('guest','guest','google-guest','guest@example.test','guest',1,1); INSERT INTO grants(list_id,user_id,role) VALUES('visible','guest','contributor');"
 		);
 		db.exec(
 			"INSERT INTO products(id,title,source_url,contributor_id) VALUES('public','Visible console','https://shop.example/toy?colour=blue','admin'),('private','Secret console','https://shop.example/toy?colour=blue','admin'),('red','Red console','https://shop.example/toy?colour=red','admin'); INSERT INTO entries(id,product_id,list_id) VALUES('public-entry','public','visible'),('private-entry','private','secret'),('red-entry','red','visible');"

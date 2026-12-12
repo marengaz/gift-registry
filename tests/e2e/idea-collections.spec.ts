@@ -17,15 +17,17 @@ let picture: Buffer;
 test.beforeAll(async () => {
 	directory = mkdtempSync(join(tmpdir(), 'gift-collections-'));
 	const model = fixture();
-	for (const listId of ['visible', 'secret'])
-		acceptInvitation(
-			model.connection,
-			model.actor('guest'),
-			createInvitation(model.connection, model.admin, {
-				email: 'guest@example.test',
-				grants: [{ listId, role: 'buyer' }]
-			}).token
-		);
+	acceptInvitation(
+		model.connection,
+		model.actor('guest'),
+		createInvitation(model.connection, model.admin, {
+			email: 'guest@example.test',
+			grants: [
+				{ listId: 'visible', role: 'buyer' },
+				{ listId: 'secret', role: 'buyer' }
+			]
+		}).token
+	);
 	model.connection.sqlite.exec(`
 		INSERT INTO products(id,title,contributor_id) VALUES
 		('pencils','Pencil set','admin'),('train','Toy train','admin'),
@@ -323,5 +325,79 @@ test('keeps the device-draft thumbnail visible after saving and reloading', asyn
 		expect(repeatedLookups).toBe(0);
 	} finally {
 		await context.close();
+	}
+});
+
+test('filters catalogue and list detail by assignee or no assignee for administrators only', async ({
+	browser
+}) => {
+	const admin = await browser.newContext({ extraHTTPHeaders: { 'x-forwarded-proto': 'http' } });
+	const guest = await browser.newContext({ extraHTTPHeaders: { 'x-forwarded-proto': 'http' } });
+	try {
+		await signIn(admin, 'admin');
+		await signIn(guest, 'guest');
+		const manage = await admin.newPage();
+		const guestPage = await guest.newPage();
+
+		await guestPage.goto(origin + '/lists/visible');
+		await expect(guestPage.getByLabel('Buying status')).toBeVisible();
+		await expect(guestPage.getByLabel('Assignee')).toHaveCount(0);
+
+		await manage.goto(origin + '/settings/people');
+		const addForm = manage
+			.locator('form')
+			.filter({ has: manage.getByRole('heading', { name: 'Add a person', exact: true }) });
+		await addForm.getByLabel('Name', { exact: true }).fill('Granddad');
+		await addForm.getByLabel('Child · Birthday').selectOption('viewer');
+		await addForm.getByRole('button', { name: 'Add person', exact: true }).click();
+		await expect(manage.getByRole('heading', { name: 'Granddad', exact: true })).toBeVisible();
+
+		await manage.goto(origin + '/lists/visible');
+		const pencils = manage
+			.getByRole('article')
+			.filter({ has: manage.getByRole('heading', { name: 'Pencil set', exact: true }) });
+		await expect(pencils.getByLabel('Assign to')).toBeEnabled();
+		await pencils
+			.getByLabel('Assign to')
+			.selectOption({ label: 'Granddad (viewer, not signed in)' });
+		await pencils.getByRole('button', { name: 'Assign gift', exact: true }).click();
+		await expect(pencils.getByText('Assigned · Granddad', { exact: true })).toBeVisible();
+
+		const listAssignee = manage.getByLabel('Assignee');
+		await expect(listAssignee).toBeVisible();
+		await expect(listAssignee.locator('option')).toContainText([
+			'All assignees',
+			'No assignee',
+			'Granddad',
+			'guest'
+		]);
+
+		await listAssignee.selectOption({ label: 'Granddad' });
+		await manage.getByRole('button', { name: 'Find ideas', exact: true }).click();
+		await expect(manage.getByRole('heading', { name: 'Pencil set', exact: true })).toBeVisible();
+		await expect(manage.getByRole('heading', { name: 'Toy train', exact: true })).toHaveCount(0);
+
+		await manage.getByRole('link', { name: 'Clear filters', exact: true }).click();
+		await expect(manage.getByRole('heading', { name: 'Toy train', exact: true })).toBeVisible();
+
+		await manage.goto(origin + '/catalogue');
+		const catalogueAssignee = manage.getByLabel('Assignee');
+		await expect(catalogueAssignee).toBeVisible();
+		await catalogueAssignee.selectOption('unassigned');
+		await manage.getByRole('button', { name: 'Find ideas', exact: true }).click();
+		await expect(manage.getByRole('heading', { name: 'Rocket idea', exact: true })).toBeVisible();
+		await expect(
+			manage.getByRole('heading', { name: 'Shop photo idea', exact: true })
+		).toBeVisible();
+		await expect(manage.getByRole('heading', { name: 'Pencil set', exact: true })).toHaveCount(0);
+		await expect(manage.getByRole('heading', { name: 'Toy train', exact: true })).toHaveCount(0);
+
+		await catalogueAssignee.selectOption({ label: 'Granddad' });
+		await manage.getByRole('button', { name: 'Find ideas', exact: true }).click();
+		await expect(manage.getByRole('heading', { name: 'Pencil set', exact: true })).toBeVisible();
+		await expect(manage.getByRole('heading', { name: 'Rocket idea', exact: true })).toHaveCount(0);
+	} finally {
+		await admin.close();
+		await guest.close();
 	}
 });

@@ -1,4 +1,4 @@
-import { integer, sqliteTable, text, primaryKey, check } from 'drizzle-orm/sqlite-core';
+import { integer, sqliteTable, text, primaryKey, check, index } from 'drizzle-orm/sqlite-core';
 import { sql } from 'drizzle-orm';
 import { lists } from './schema';
 
@@ -63,11 +63,15 @@ export const applicationSettings = sqliteTable(
 export const householdMembers = sqliteTable(
 	'household_members',
 	{
+		id: text('id').primaryKey(),
 		userId: text('user_id')
-			.primaryKey()
+			.unique()
 			.references(() => user.id, { onDelete: 'cascade' }),
-		googleSubject: text('google_subject').notNull().unique(),
-		acceptedAt: integer('accepted_at').notNull(),
+		googleSubject: text('google_subject').unique(),
+		email: text('email').unique(),
+		name: text('name').notNull(),
+		acceptedAt: integer('accepted_at'),
+		createdAt: integer('created_at').notNull(),
 		role: text('role', { enum: ['administrator', 'collaborator', 'buyer', 'guest'] })
 			.notNull()
 			.default('guest')
@@ -76,6 +80,15 @@ export const householdMembers = sqliteTable(
 		check(
 			'household_members_role',
 			sql`${table.role} IN ('administrator','collaborator','buyer','guest')`
+		),
+		check('household_members_name_not_empty', sql`length(trim(${table.name})) > 0`),
+		check(
+			'household_members_email_not_empty',
+			sql`${table.email} IS NULL OR length(trim(${table.email})) > 0`
+		),
+		check(
+			'household_members_link_consistent',
+			sql`(${table.userId} IS NULL AND ${table.googleSubject} IS NULL AND ${table.acceptedAt} IS NULL) OR (${table.userId} IS NOT NULL AND ${table.googleSubject} IS NOT NULL AND ${table.acceptedAt} IS NOT NULL AND ${table.id} = ${table.userId})`
 		)
 	]
 );
@@ -84,7 +97,7 @@ export const grants = sqliteTable(
 	{
 		userId: text('user_id')
 			.notNull()
-			.references(() => householdMembers.userId, { onDelete: 'cascade' }),
+			.references(() => householdMembers.id, { onUpdate: 'cascade', onDelete: 'cascade' }),
 		listId: text('list_id')
 			.notNull()
 			.references(() => lists.id, { onDelete: 'cascade' }),
@@ -99,20 +112,14 @@ export const invitations = sqliteTable(
 	'invitations',
 	{
 		id: text('id').primaryKey(),
+		memberId: text('member_id')
+			.notNull()
+			.references(() => householdMembers.id, { onUpdate: 'cascade', onDelete: 'cascade' }),
 		tokenHash: text('token_hash').notNull().unique(),
 		email: text('email').notNull(),
-		role: text('role', { enum: ['administrator', 'collaborator', 'buyer', 'guest'] })
-			.notNull()
-			.default('guest'),
-		grantsJson: text('grants_json').notNull(),
 		expiresAt: integer('expires_at').notNull(),
 		acceptedAt: integer('accepted_at'),
 		createdAt: integer('created_at').notNull()
 	},
-	(table) => [
-		check(
-			'invitations_role',
-			sql`${table.role} IN ('administrator','collaborator','buyer','guest')`
-		)
-	]
+	(table) => [index('invitations_member_index').on(table.memberId)]
 );

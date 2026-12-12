@@ -228,7 +228,8 @@
 					{#if !archived}<label
 							>Assign to<select bind:value={buyerId} disabled={!enabled}
 								><option value="">Choose a person</option>{#each members as person}<option
-										value={person.id}>{person.name} ({person.role})</option
+										value={person.id}
+										>{person.name} ({person.role}{person.accepted ? '' : ', not signed in'})</option
 									>{/each}</select
 							></label
 						><button

@@ -160,11 +160,16 @@ export const money = (value: number | null | undefined) =>
 	value == null ? 'Price unknown' : formatPrice(value, 'GBP');
 
 export type GiftEntry = Product['entries'][number];
+export type AssigneeOption = {
+	id: string;
+	name: string;
+};
 export type AssignmentMember = {
 	id: string;
 	name: string;
-	email: string;
+	email: string | null;
 	role: 'contributor' | 'buyer' | 'viewer';
+	accepted: boolean;
 };
 
 export type AllocationRecord = {

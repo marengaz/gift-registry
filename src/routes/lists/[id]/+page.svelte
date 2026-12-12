@@ -55,6 +55,7 @@
 		kind="list"
 		listId={list.id}
 		administrator={data.administrator}
+		assignees={data.assignees}
 	>
 		<section class="empty-state">
 			<div class="empty-symbol" aria-hidden="true">✧</div>
