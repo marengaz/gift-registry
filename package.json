@@ -44,7 +44,7 @@
 	},
 	"dependencies": {
 		"@better-auth/drizzle-adapter": "1.7.15",
-		"better-auth": "1.7.15",
+		"better-auth": "1.7.16",
 		"better-sqlite3": "13.0.3",
 		"cheerio": "1.2.0",
 		"dexie": "4.4.7",
